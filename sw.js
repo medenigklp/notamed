@@ -1,5 +1,5 @@
 /* notamed offline service worker */
-const VERSION = '95b5f67a588c';
+const VERSION = '677d72feae02';
 const CACHE = 'notamed-' + VERSION;
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-512.png", "./icons/apple-touch-icon.png", "./vendor/pdf.min.js", "./vendor/pdf.worker.min.js", "./vendor/pdf-lib.min.js"];
 self.addEventListener('install', e => {
