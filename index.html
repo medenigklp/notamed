@@ -683,6 +683,13 @@ body.present .dtabs,body.present .tb,body.present .opt,body.present .btb,body.pr
 .rfb{flex:1;overflow:auto;background:var(--desk);padding:2px;-webkit-overflow-scrolling:touch}
 .rfb canvas{display:block;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .rfr{position:absolute;right:0;bottom:0;width:26px;height:26px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 55%,var(--mute) 55%,var(--mute) 62%,transparent 62%,transparent 72%,var(--mute) 72%,var(--mute) 79%,transparent 79%)}
+/* GitHub sync */
+.ghsteps{margin:6px 0 10px;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.5}
+.ghsteps code{background:var(--bg2);padding:1px 5px;border-radius:5px;font-size:13px}
+.ghs .lab{display:block;font-size:12.5px;color:var(--mute);margin:10px 0 4px;font-weight:650}
+.ghst{display:flex;flex-direction:column;gap:3px;padding:13px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.ghst b{font-size:16px}.ghst small{color:var(--mute);font-size:13px}.ghst small.err{color:var(--dz)}
+.ghst.ok b{color:var(--ok)}.ghst.err b,.ghst.auth b{color:var(--dz)}
 
 </style>
 </head>
@@ -1160,6 +1167,7 @@ const Blobs = {
     if (!id) return null;
     let r = await DB.get('blobs', id);
     if (!r && Cloud.on) { try { r = await Cloud.fetchBlob(id); } catch (e) { console.warn(e); } }
+    if (!r && GH.on) { try { r = await GH.fetchBlob(id); } catch (e) { console.warn(e); } }
     return r || null;
   },
   async blob(id) { const r = await this.rec(id); return r ? new Blob([r.buf], { type: r.type }) : null; },
@@ -4755,7 +4763,7 @@ async function openNotebook(id) {
   if (S.nb) await closeNotebook({ keep: true });
   const recs = await DB.byNb(id);
   const map = new Map(recs.map(p => [p.id, p]));
-  let pages = nb.pages.map(pid => map.get(pid) || (Cloud.on ? { id: pid, nb: id, w: 595, h: 842, bg: { t: 'blank', c: 'white' }, items: [], bm: false, mt: 0, st: 0, loading: true } : null)).filter(Boolean);
+  let pages = nb.pages.map(pid => map.get(pid) || (Cloud.on || GH.on ? { id: pid, nb: id, w: 595, h: 842, bg: { t: 'blank', c: 'white' }, items: [], bm: false, mt: 0, st: 0, loading: true } : null)).filter(Boolean);
   S.nb = nb;
   if (!pages.length) { const pg = newPage(nb); pages = [pg]; nb.pages = [pg.id]; dirtyPages.add(pg); nbDirty = true; schedSave(); }
   S.pages = pages;
@@ -4778,6 +4786,7 @@ async function openNotebook(id) {
   clampCam(); updPagePill(); requestRender();
   nb.opened = now(); saveNbLocal(nb);
   Cloud.openNb(nb);
+  GH.openNb(nb);
   Player.load(nb);
   if (Thumbs.open) { Thumbs.selMode(false, true); Thumbs.rebuild(); }
 }
@@ -4795,6 +4804,7 @@ async function closeNotebook(opt = {}) {
   S.nb = null;
   S.pages = []; S.pmap = new Map();
   R.dropAll(); BG.dropAll(); H.reset();
+  setTimeout(() => GH.sync(), 400);
   if (opt.keep) {
     if (needCover) updateCover(nb, first).then(() => { if (!S.nb) renderLib(); });
     return;
@@ -7759,7 +7769,7 @@ function renderLib() {
   if (L.tab !== 'trash') { if (SET.lfilter === 'nb') folders = []; else if (SET.lfilter === 'folder') nbs = []; }
   let h = '';
   const plain = L.tab === 'all' && !q;
-  if (plain && !L.folder && !Cloud.on && Cloud.state !== 'connecting' && S.nbs.size && (!SET.lastBackup || now() - SET.lastBackup > 7 * 864e5))
+  if (plain && !L.folder && !Cloud.on && !GH.on && Cloud.state !== 'connecting' && S.nbs.size && (!SET.lastBackup || now() - SET.lastBackup > 7 * 864e5))
     h += `<div class="banner">${ico('info')}<p>Notların yalnızca bu cihazda. ${SET.lastBackup ? 'Son yedek: ' + esc(fmtWhen(SET.lastBackup)) + '.' : 'Henüz yedek alınmadı.'}</p><button type="button" class="btn p" data-act="backup">Yedekle</button></div>`;
   if (L.tab === 'trash' && nbs.length) h += `<div class="banner">${ico('trash')}<p>Silinen defterler 30 gün sonra kalıcı olarak silinir.</p><button type="button" class="btn" data-act="emptyTrash">Çöpü boşalt</button></div>`;
   if (SET.sort === 'title' && L.tab !== 'trash' && L.tab !== 'recent') {
@@ -7973,6 +7983,7 @@ async function loadAllPages(nb) {
   for (const id of nb.pages) {
     let p = recs.get(id);
     if (!p && Cloud.on) { try { p = await Cloud.fetchPage(id); } catch (e) { console.warn(e); } }
+    if (!p && GH.on) { try { p = await GH.fetchPage(id); } catch (e) { console.warn(e); } }
     if (p) out.push(p);
   }
   return out;
@@ -8048,7 +8059,7 @@ async function settingsSheet() {
     gSec('Kitaplık', `<div class="gi gseg"><span class="gic">${ico('grid')}</span><span class="gtx"><b>Görünüm</b></span>${segH('lview', [['grid', 'Izgara'], ['list', 'Liste']], SET.lview)}</div>`) +
     (HAS_AI() ? gSec('Yapay zekâ', gRow('lang', 'ai', 'Tanıma dili', { val: SET.aiLang, nav: 1 })) : '') +
     gSec('Eşitleme ve yedek',
-      gRow('sync', Cloud.on ? 'cloudok' : 'device', Cloud.on ? 'Bulut eşitleme açık' : 'Notlar bu cihazda', { sub: Cloud.on ? 'Defterlerin Claude hesabına kaydediliyor; iPad ve telefonda aynı notları görürsün.' : window.NM_PWA ? 'Çevrimdışı sürüm: notlar yalnızca bu cihazda saklanır, internete gönderilmez.' : 'Bulut eşitleme bu görünümde kullanılamıyor. Düzenli yedek almanı öneririm.', nav: 1 }) +
+      gRow('sync', Cloud.on || GH.on ? 'cloudok' : 'device', Cloud.on ? 'Bulut eşitleme açık' : GH.on ? 'GitHub ile eşitleniyor' : 'Notlar bu cihazda', { sub: Cloud.on ? 'Defterlerin Claude hesabına kaydediliyor; iPad ve telefonda aynı notları görürsün.' : GH.on ? 'Notların kendi gizli GitHub deponda; iPad ve telefon aynı notları görür.' : window.NM_PWA ? 'Çevrimdışı sürüm: notlar yalnızca bu cihazda. iPad ile telefonu eşitlemek için dokun.' : 'Bulut eşitleme bu görünümde kullanılamıyor. Düzenli yedek almanı öneririm.', nav: 1 }) +
       gRow('backup', 'zip', 'Tüm notları yedekle', { sub: (SET.lastBackup ? 'Son yedek: ' + esc(fmtWhen(SET.lastBackup)) : 'Henüz yedek alınmadı') + ' · .zip dosyası' }) +
       gRow('restore', 'import', 'Yedekten geri yükle', { sub: 'Daha önce aldığın .zip yedeğini içe aktar' }),
       window.NM_PWA ? 'Bu sürüm internetsiz açılır ve çalışır. Notlar yalnızca bu cihazda durur: başka cihaza ya da yeni sürüme .zip yedeğiyle taşınır. Ana ekrandaki simgeyi silersen içindeki notlar da silinir; düzenli yedek al.' : 'İnternet yokken: uygulama açıksa yazmaya devam edebilirsin; notlar bu cihazda saklanır, bağlantı gelince kendiliğinden eşitlenir. Uygulamayı açmak için internet gerekir.') +
@@ -8060,6 +8071,7 @@ async function settingsSheet() {
   bindSeg(s.body, 'lview', v => { SET.lview = v; saveSettings(); renderLib(); });
 }
 function syncSheet() {
+  if (GH.avail() && !Cloud.on) { GH.sheet(); return; }
   const st = Cloud.state;
   const label = { local: 'Notlar yalnızca bu cihazda', connecting: 'Bağlanıyor…', sync: 'Eşitleniyor…', ok: 'Eşitlendi', offline: 'Bağlantı bekleniyor', err: 'Eşitleme hatası' }[st] || st;
   const s = openSheet({
@@ -10705,11 +10717,13 @@ function fromRemoteNb(d) {
     pages: Array.isArray(d.pages) ? d.pages.filter(x => typeof x === 'string') : [],
     pm: d.pm && typeof d.pm === 'object' && !Array.isArray(d.pm) ? Object.assign({}, d.pm) : {},
     fav: !!d.fav, del: +d.del || 0, ct: +d.ct || now(), mt: +d.mt || 0,
-    recs: Array.isArray(d.recs) ? d.recs.filter(r => r && typeof r.blob === 'string').map(r => ({ id: String(r.id || uid()), blob: r.blob, t0: +r.t0 || 0, dur: +r.dur || 0, name: String(r.name || 'Kayıt') })) : [],
+    recs: Array.isArray(d.recs) ? d.recs.filter(r => r && typeof r.blob === 'string').map(r => { const o = { id: String(r.id || uid()), blob: r.blob, t0: +r.t0 || 0, dur: +r.dur || 0, name: String(r.name || 'Kayıt') }; if (Array.isArray(r.tx)) o.tx = r.tx.filter(x => x && typeof x.s === 'string').slice(0, 3000).map(x => ({ t: +x.t || 0, s: x.s.slice(0, 1000) })); return o; }) : [],
     txt: typeof d.txt === 'string' ? d.txt : '',
     thumb: okThumb(d.thumb) ? d.thumb : '',
-    outline: Array.isArray(d.outline) ? d.outline.filter(o => o && typeof o.pg === 'string' && typeof o.t === 'string').slice(0, 300).map(o => ({ pg: o.pg, t: o.t.slice(0, 120) })) : [],
-    lock: d.lock && typeof d.lock.s === 'string' && typeof d.lock.h === 'string' ? { s: d.lock.s.slice(0, 40), h: d.lock.h.slice(0, 100) } : null
+    outline: Array.isArray(d.outline) ? d.outline.filter(o => o && typeof o.pg === 'string' && typeof o.t === 'string').slice(0, 300).map(o => (o.d ? { pg: o.pg, t: o.t.slice(0, 120), d: clamp(+o.d || 0, 0, 2) } : { pg: o.pg, t: o.t.slice(0, 120) })) : [],
+    lock: d.lock && typeof d.lock.s === 'string' && typeof d.lock.h === 'string' ? { s: d.lock.s.slice(0, 40), h: d.lock.h.slice(0, 100) } : null,
+    layers: Array.isArray(d.layers) ? d.layers.filter(l => l && typeof l.id === 'string').slice(0, 30).map(l => ({ id: l.id, n: String(l.n || 'Katman').slice(0, 40), h: l.h ? 1 : 0, l: l.l ? 1 : 0 })) : [],
+    al: typeof d.al === 'string' ? d.al : '', bh: d.bh ? 1 : 0, bl: d.bl ? 1 : 0, board: d.board ? 1 : 0
   };
 }
 function toRemoteNb(nb, remotePm) {
@@ -10720,9 +10734,10 @@ function toRemoteNb(nb, remotePm) {
   return {
     title: nb.title, folder: nb.folder || null, cover: nb.cover, paper: nb.paper, size: nb.size, pages: nb.pages, pm: keep,
     fav: !!nb.fav, del: nb.del || 0, ct: nb.ct || 0, mt: nb.mt || 0, dev: DEV,
-    recs: (nb.recs || []).map(r => ({ id: r.id, blob: r.blob, t0: r.t0 || 0, dur: r.dur || 0, name: r.name || '' })),
+    recs: (nb.recs || []).map(r => { const o = { id: r.id, blob: r.blob, t0: r.t0 || 0, dur: r.dur || 0, name: r.name || '' }; if (r.tx) o.tx = r.tx; return o; }),
     txt: (nb.txt || '').slice(0, 3000), thumb: okThumb(nb.thumb) ? nb.thumb : '',
-    outline: (nb.outline || []).slice(0, 300), lock: nb.lock || null
+    outline: (nb.outline || []).slice(0, 300), lock: nb.lock || null,
+    layers: nb.layers || [], al: nb.al || '', bh: nb.bh ? 1 : 0, bl: nb.bl ? 1 : 0, board: nb.board ? 1 : 0
   };
 }
 function splitItems(items, firstCap) {
@@ -11141,6 +11156,7 @@ const Cloud = {
   chip() {
     const c = $('#syncChip');
     if (!c) return;
+    if (GH.on) { GH.setState(GH.state, GH.note); return; }
     const map = { local: ['device', 'Bu cihazda', ''], connecting: ['cloud', 'Bağlanıyor', 'sync'], sync: ['cloud', 'Eşitleniyor', 'sync'], ok: ['cloudok', 'Eşitlendi', 'ok'], offline: ['cloudoff', 'Çevrimdışı', 'err'], err: ['cloudoff', 'Eşitleme hatası', 'err'] };
     const [ic, label, cls] = map[this.state] || map.local;
     c.className = 'ib ' + cls;
@@ -11159,6 +11175,578 @@ function remoteOrder(nb) {
     relayout(); clampCam(); requestRender(); Thumbs.rebuild(); updPagePill();
   }
   Cloud.pullNb(nb);
+}
+
+/* GitHub sync for the offline app: notes live in the user's own private repository.
+   Each device pushes what changed since the last sync and pulls what the other devices changed.
+   Rules: nothing local is deleted unless the other side deleted it and it has no unsent local change;
+   when the same page was changed on two devices, both versions are kept (the older one as a bookmarked copy). */
+const GH_API = 'https://api.github.com';
+const GH_MAX = 45 * 1048576, GH_INLINE = 512 * 1024, GH_BATCH = 6 * 1048576;
+const ghEnc = s => new TextEncoder().encode(s);
+const ghDec = u => new TextDecoder().decode(u);
+const ghSleep = ms => new Promise(r => setTimeout(r, ms));
+/* page order after both devices changed it: the winner's order, the other side's new pages after their neighbours, deletions from either side */
+function merge3(base, win, oth) {
+  const B = new Set(base), W = new Set(win), O = new Set(oth);
+  const del = new Set(base.filter(x => !W.has(x) || !O.has(x)));
+  const out = win.filter(x => !del.has(x));
+  for (let i = 0; i < oth.length; i++) {
+    const x = oth[i];
+    if (B.has(x) || W.has(x) || out.includes(x)) continue;
+    let j = i - 1;
+    while (j >= 0 && !out.includes(oth[j])) j--;
+    out.splice(j >= 0 ? out.indexOf(oth[j]) + 1 : 0, 0, x);
+  }
+  return out;
+}
+const ghFolderBody = f => ({ name: f.name, parent: f.parent || null, color: f.color || 0, icon: f.icon || '', shape: f.shape || 'folder', ct: f.ct || 0, mt: f.mt || 0, del: f.del || 0, fav: !!f.fav });
+const ghPageBody = pg => ({ nb: pg.nb, w: pg.w, h: pg.h, bg: pg.bg, bm: !!pg.bm, mt: pg.mt || 0, it: packItems(pg.items || []) });
+const ghPage = (id, d) => ({ id, nb: String(d.nb || ''), w: +d.w || 595, h: +d.h || 842, bg: d.bg && typeof d.bg === 'object' ? d.bg : { t: 'blank', c: 'white' }, items: unpackItems(Array.isArray(d.it) ? d.it : []), bm: !!d.bm, mt: +d.mt || 0, st: +d.mt || 0 });
+
+const GH = {
+  cfg: null, on: false, started: false, busy: false, busyP: null, again: false, state: 'off', note: '', err: '', last: 0,
+  dirty: new Map(), base: {}, bnb: {}, head: '', rt: null, treeSha: '', pend: false,
+  dlq: [], dlset: new Set(), dling: false, ub: new Map(), cr: [], conflicts: 0,
+  avail: () => !!window.NM_PWA || !!LS.get('ghdev', false),
+  R() { return `/repos/${encodeURIComponent(this.cfg.owner)}/${encodeURIComponent(this.cfg.repo)}`; },
+  async init() {
+    if (!this.avail()) return;
+    this.cfg = LS.get('gh', null);
+    let st = null, d = null;
+    try { [st, d] = await Promise.all([DB.get('kv', 'ghstate'), DB.get('kv', 'ghdirty')]); } catch (e) { }
+    st = st || {};
+    this.base = st.base || {}; this.bnb = st.bnb || {}; this.head = st.head || ''; this.last = st.last || 0;
+    if (Array.isArray(d)) for (const [kind, id, nb] of d) if (!this.dirty.has(kind + ':' + id)) this.dirty.set(kind + ':' + id, { kind, id, nb: nb || null, v: 0 });
+    if (!this.cfg || !this.cfg.token) { this.cfg = null; return; }
+    this.on = true;
+    this.setState(navigator.onLine === false ? 'offline' : 'idle');
+    this.start();
+    setTimeout(() => this.sync(), 1200);
+  },
+  start() {
+    if (this.started) return;
+    this.started = true;
+    setInterval(() => { if (!document.hidden && (this.dirty.size || !S.nb)) this.sync(); }, 90000);
+    window.addEventListener('online', () => this.sync());
+    window.addEventListener('offline', () => { if (this.on) this.setState('offline'); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden || this.dirty.size) this.sync(); });
+  },
+  mark(kind, id, nb) {
+    if (!id || !this.cfg || !this.cfg.token) return;
+    const key = kind + ':' + id, e = this.dirty.get(key);
+    if (e) { e.v++; if (nb) e.nb = nb; } else this.dirty.set(key, { kind, id, nb: nb || null, v: 0 });
+    this.saveDirty();
+    if (this.state === 'ok') this.setState('pending');
+    clearTimeout(this.mT);
+    this.mT = setTimeout(() => { if (!S.nb) this.sync(); }, 4000);
+  },
+  saveDirty() { clearTimeout(this.sdT); this.sdT = setTimeout(() => DB.put('kv', [...this.dirty.values()].map(e => [e.kind, e.id, e.nb]), 'ghdirty').catch(() => { }), 500); },
+  saveState() { return DB.put('kv', { base: this.base, bnb: this.bnb, head: this.head, last: this.last }, 'ghstate').catch(() => { }); },
+  async markAll() {
+    for (const id of S.nbs.keys()) this.mark('nbs', id);
+    for (const id of await DB.keys('pages')) this.mark('pages', id);
+    for (const id of S.folders.keys()) this.mark('folders', id);
+    for (const id of Lib.m.keys()) this.mark('lib', id);
+    for (const id of await DB.keys('blobs')) this.mark('blobs', id);
+  },
+  path(kind, id) { return { nbs: 'n/' + id + '.json', pages: 'p/' + id + '.json', folders: 'f/' + id + '.json', lib: 'l/' + id + '.json', blobs: 'b/' + id }[kind] || null; },
+  parse(p) {
+    const m = p.match(/^([npfl])\/([\w.-]+)\.json$/);
+    if (m) return { kind: { n: 'nbs', p: 'pages', f: 'folders', l: 'lib' }[m[1]], id: m[2] };
+    const b = p.match(/^b\/([\w-]+)(\.json)?$/);
+    if (b) return { kind: 'blobs', id: b[1], meta: !!b[2] };
+    return null;
+  },
+  async api(method, url, body, raw) {
+    let res;
+    try {
+      res = await fetch(GH_API + url, { method, cache: 'no-store', headers: Object.assign({ Authorization: 'Bearer ' + this.cfg.token, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
+    } catch (e) { throw Object.assign(new Error('İnternete bağlanılamadı'), { net: true }); }
+    if (!res.ok) {
+      let msg = '';
+      try { msg = (await res.json()).message || ''; } catch (e) { }
+      throw Object.assign(new Error(msg || 'HTTP ' + res.status), { status: res.status });
+    }
+    if (raw) return new Uint8Array(await res.arrayBuffer());
+    return res.status === 204 ? null : res.json();
+  },
+  /* GitHub allows about 80 writes a minute: stay below it */
+  async pace() {
+    const t = Date.now();
+    this.cr = this.cr.filter(x => t - x < 60000);
+    if (this.cr.length >= 60) { this.setState('sync', 'kısa bekleme'); await ghSleep(60500 - (t - this.cr[0])); }
+    this.cr.push(Date.now());
+  },
+  async gitSha(u8) {
+    const h = ghEnc('blob ' + u8.length + '\0'), all = new Uint8Array(h.length + u8.length);
+    all.set(h); all.set(u8, h.length);
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-1', all));
+    let s = '';
+    for (const b of d) s += b.toString(16).padStart(2, '0');
+    return s;
+  },
+  humanErr(e) {
+    if (!e) return 'Bilinmeyen hata';
+    if (e.net) return 'İnternet bağlantısı yok';
+    if (e.status === 401) return 'Erişim anahtarı geçersiz ya da süresi dolmuş';
+    if (e.status === 429 || (e.status === 403 && /rate limit/i.test(e.message))) return 'GitHub istek sınırı doldu; biraz sonra kendiliğinden devam eder';
+    if (e.status === 403) return 'Anahtarın bu depoya yazma izni yok (Contents: Read and write)';
+    if (e.status === 404) return 'Depo bulunamadı ya da anahtar bu depoyu göremiyor';
+    return e.message || String(e);
+  },
+  async connect(owner, repo, token) {
+    const old = this.cfg;
+    this.cfg = { owner: owner.trim().replace(/^@/, ''), repo: repo.trim(), token: token.trim(), branch: 'main' };
+    let info;
+    try { info = await this.api('GET', this.R()); }
+    catch (e) { this.cfg = old; throw new Error(this.humanErr(e)); }
+    if (!info.private) { this.cfg = old; throw new Error('Bu depo herkese açık (Public). Notların herkese açık bir yere gitmesin diye yalnızca gizli (Private) depoyla eşitlerim.'); }
+    if (info.permissions && info.permissions.push === false) { this.cfg = old; throw new Error('Anahtarın bu depoya yazma izni yok. Anahtarı oluştururken Contents için Read and write seç.'); }
+    this.cfg.branch = info.default_branch || 'main';
+    const same = old && old.owner === this.cfg.owner && old.repo === this.cfg.repo;
+    LS.set('gh', this.cfg);
+    if (!same) {
+      this.base = {}; this.bnb = {}; this.head = ''; this.rt = null; this.treeSha = ''; this.dirty.clear(); this.ub.clear(); this.dlq = []; this.dlset.clear();
+      await this.markAll();
+    }
+    this.on = true;
+    await this.saveState();
+    this.setState('idle');
+    this.start();
+    return this.sync(true);
+  },
+  disconnect() {
+    LS.set('gh', null);
+    this.cfg = null; this.on = false; this.dirty.clear(); this.base = {}; this.bnb = {}; this.head = ''; this.rt = null; this.treeSha = '';
+    this.ub.clear(); this.dlq = []; this.dlset.clear();
+    DB.put('kv', [], 'ghdirty').catch(() => { });
+    this.saveState();
+    this.setState('off');
+  },
+  sync(force) {
+    if (!this.on || !this.cfg) return Promise.resolve();
+    if (this.state === 'auth' && !force) return Promise.resolve();
+    if (navigator.onLine === false) { this.setState('offline'); return Promise.resolve(); }
+    if (this.busy) { this.again = true; return this.busyP; }
+    this.busy = true; this.again = false; this.conflicts = 0;
+    this.setState('sync');
+    this.busyP = (async () => {
+      try {
+        await flushSave();
+        for (let round = 0; round < 3; round++) {
+          await this.pull();
+          if (await this.push()) break;
+        }
+        this.err = ''; this.last = now();
+        this.setState(this.dirty.size ? 'pending' : 'ok');
+        if (this.conflicts) toast(`${this.conflicts} sayfa iki cihazda birden değişmiş; diğer sürüm yer işaretli kopya sayfa olarak kondu`, 5200);
+      } catch (e) {
+        console.warn('GitHub eşitleme', e);
+        this.err = this.humanErr(e);
+        this.setState(e.net ? 'offline' : e.status === 401 ? 'auth' : 'err');
+      } finally {
+        this.busy = false;
+        await this.saveState();
+        if (!S.nb) renderLibSoon();
+      }
+      this.download();
+      if (this.again) { this.again = false; setTimeout(() => this.sync(), 600); }
+    })();
+    return this.busyP;
+  },
+  async pull() {
+    const refUrl = this.R() + '/git/ref/heads/' + encodeURIComponent(this.cfg.branch);
+    let ref;
+    try { ref = await this.api('GET', refUrl); }
+    catch (e) {
+      if (e.status !== 409 && e.status !== 404) throw e;
+      /* a repository created without a README is empty: write a first file so it has a branch */
+      await this.pace();
+      await this.api('PUT', this.R() + '/contents/notamed.json', { message: 'notamed: eşitleme deposu', content: btoa('{"notamed":1}\n') });
+      ref = await this.api('GET', refUrl);
+    }
+    const head = ref.object.sha;
+    if (head === this.head && this.rt && !this.pend) return;
+    const commit = await this.api('GET', this.R() + '/git/commits/' + head);
+    const tree = await this.api('GET', this.R() + '/git/trees/' + commit.tree.sha + '?recursive=1');
+    if (tree.truncated) throw new Error('Depoda çok fazla dosya var');
+    const rt = {};
+    for (const t of tree.tree || []) if (t.type === 'blob') rt[t.path] = t.sha;
+    const open = S.nb ? S.nb.id : null;
+    let pend = false;
+    const order = { folders: 0, lib: 1, blobs: 2, pages: 3, nbs: 4 };
+    const list = Object.keys(rt).filter(p => rt[p] !== this.base[p]).map(p => [p, this.parse(p)]).filter(x => x[1]).sort((a, b) => order[a[1].kind] - order[b[1].kind]);
+    const json = [];
+    for (const [p, w] of list) {
+      if (w.kind !== 'blobs') { json.push([p, w]); continue; }
+      if (w.meta) { this.base[p] = rt[p]; continue; }
+      if (await DB.get('blobs', w.id)) this.base[p] = rt[p];
+      else if (!this.dlset.has(w.id)) { this.dlset.add(w.id); this.dlq.push([w.id, p, rt[p]]); }
+    }
+    this.rt = rt;
+    for (let i = 0; i < json.length; i += 12) {
+      const chunk = json.slice(i, i + 12);
+      if (json.length > 12) this.setState('sync', `${Math.min(i + 12, json.length)}/${json.length}`);
+      const data = await Promise.all(chunk.map(async ([p, w]) => {
+        if (w.kind === 'nbs' && w.id === open) return null;
+        const u8 = await this.api('GET', this.R() + '/git/blobs/' + rt[p], null, true);
+        try { return JSON.parse(ghDec(u8)); } catch (e) { return undefined; }
+      }));
+      for (let k = 0; k < chunk.length; k++) {
+        const [p, w] = chunk[k], d = data[k];
+        if (d === null) { pend = true; continue; }
+        if (!d || typeof d !== 'object') { this.base[p] = rt[p]; continue; }
+        if (await this.applyOne(w, d, rt[p], open)) this.base[p] = rt[p]; else pend = true;
+      }
+    }
+    for (const p of Object.keys(this.base).filter(p => !(p in rt))) {
+      const w = this.parse(p);
+      if (w && !(await this.applyGone(w, open))) { pend = true; continue; }
+      delete this.base[p];
+    }
+    this.head = head; this.treeSha = commit.tree.sha; this.pend = pend;
+  },
+  /* one changed file from the repository; false = wait until the open notebook is closed */
+  async applyOne(w, d, sha, open) {
+    const key = w.kind + ':' + w.id, dirty = this.dirty.has(key);
+    if (w.kind === 'pages') {
+      const live = S.pmap.get(w.id);
+      if (open && (live || String(d.nb || '') === open)) {
+        if (live && live.loading) { const pg = ghPage(w.id, d); await DB.put('pages', serPage(pg)); this.fillLive(live, pg); return true; }
+        return false;
+      }
+      await this.applyPage(w.id, d, await DB.get('pages', w.id), dirty);
+      return true;
+    }
+    if (w.kind === 'nbs') { await this.applyNb(w.id, d, dirty, sha); return true; }
+    if (w.kind === 'folders') {
+      const loc = S.folders.get(w.id);
+      if (!dirty || !loc || (+d.mt || 0) > (loc.mt || 0)) {
+        const f = Object.assign(normFolder(d), { id: w.id });
+        S.folders.set(w.id, f); await DB.put('folders', f);
+        if (dirty) this.clean(key);
+      }
+      return true;
+    }
+    if (w.kind === 'lib') {
+      const loc = Lib.m.get(w.id);
+      if (!dirty || !loc || (+d.mt || 0) > (loc.mt || 0)) { if (loc) loc.mt = -1; Lib.apply(w.id, d); if (dirty) this.clean(key); }
+      return true;
+    }
+    return true;
+  },
+  /* a file the other device deleted */
+  async applyGone(w, open) {
+    const key = w.kind + ':' + w.id;
+    if (this.dirty.has(key)) {
+      /* changed here after it was deleted there: it is sent back, with everything it needs */
+      if (w.kind === 'nbs') { const nb = S.nbs.get(w.id); if (nb) await this.resend(nb); }
+      return true;
+    }
+    if (w.kind === 'pages') {
+      const loc = await DB.get('pages', w.id);
+      if (!loc) return true;
+      if (open && loc.nb === open) return false;
+      const nb = S.nbs.get(loc.nb);
+      if (!nb || !nb.pages.includes(w.id)) await DB.del('pages', w.id);
+    } else if (w.kind === 'nbs') {
+      const nb = S.nbs.get(w.id);
+      if (nb && w.id === open) return false;
+      if (nb) await purgeLocalNb(nb);
+    } else if (w.kind === 'folders') { if (S.folders.has(w.id)) { S.folders.delete(w.id); await DB.del('folders', w.id); } }
+    else if (w.kind === 'lib') { if (Lib.m.has(w.id)) { Lib.m.delete(w.id); Lib.save(); } }
+    return true;
+  },
+  async resend(nb) {
+    for (const id of nb.pages) this.mark('pages', id, nb.id);
+    for (const b of (await DB.all('blobs')).filter(b => b.nb === nb.id)) this.mark('blobs', b.id);
+  },
+  async applyPage(id, d, loc, dirty) {
+    const pg = ghPage(id, d);
+    if (dirty && loc) {
+      if (await this.gitSha(ghEnc(JSON.stringify(ghPageBody(loc)))) === await this.gitSha(ghEnc(JSON.stringify(ghPageBody(pg))))) { this.clean('pages:' + id); return; }
+      /* changed on both devices: the newer version stays, the other becomes a bookmarked copy right after it */
+      const remoteWins = pg.mt > (loc.mt || 0), loser = remoteWins ? loc : pg;
+      if (remoteWins) { await DB.put('pages', serPage(pg)); this.clean('pages:' + id); }
+      const nb = S.nbs.get(pg.nb || loc.nb);
+      if (nb) {
+        const cp = { id: uid(), nb: nb.id, w: loser.w, h: loser.h, bg: JSON.parse(JSON.stringify(loser.bg)), items: JSON.parse(JSON.stringify(loser.items || [])), bm: true, mt: now(), st: 0 };
+        await DB.put('pages', serPage(cp));
+        const at = nb.pages.indexOf(id);
+        nb.pages.splice(at >= 0 ? at + 1 : nb.pages.length, 0, cp.id);
+        nb.pm = nb.pm || {}; nb.pm[cp.id] = cp.mt; nb.mt = now();
+        await DB.put('nbs', nb);
+        this.mark('pages', cp.id, nb.id); this.mark('nbs', nb.id);
+        this.conflicts++;
+      }
+      return;
+    }
+    await DB.put('pages', serPage(pg));
+    if (dirty) this.clean('pages:' + id);
+    const nb = S.nbs.get(pg.nb);
+    if (nb) { nb.pm = nb.pm || {}; if (!nb.pm[id] || nb.pm[id] < pg.mt) nb.pm[id] = pg.mt; }
+  },
+  async applyNb(id, d, dirty, sha) {
+    const r = fromRemoteNb(d), loc = S.nbs.get(id);
+    if (!loc) {
+      const nb = Object.assign(newNotebook({}), r, { id, st: r.mt, opened: 0, last: 0 });
+      S.nbs.set(id, nb); await DB.put('nbs', nb);
+      this.bnb[id] = r.pages.slice();
+      if (dirty) this.clean('nbs:' + id);
+      return;
+    }
+    if (dirty && await this.gitSha(ghEnc(JSON.stringify(toRemoteNb(loc)))) === sha) { this.clean('nbs:' + id); this.bnb[id] = r.pages.slice(); return; }
+    if (!dirty) {
+      Object.assign(loc, r, { st: r.mt });
+      await DB.put('nbs', loc);
+      this.bnb[id] = r.pages.slice();
+      return;
+    }
+    /* both devices changed the notebook: newer settings win, page lists are merged so no page is lost */
+    const base = this.bnb[id] || [], remoteWins = (r.mt || 0) > (loc.mt || 0);
+    const pages = remoteWins ? merge3(base, r.pages, loc.pages) : merge3(base, loc.pages, r.pages);
+    const pm = Object.assign({}, loc.pm || {});
+    for (const [k, v] of Object.entries(r.pm || {})) if (!pm[k] || v > pm[k]) pm[k] = v;
+    const recs = (loc.recs || []).slice();
+    for (const x of r.recs || []) if (!recs.some(y => y.id === x.id)) recs.push(x);
+    const layers = ((remoteWins ? r.layers : loc.layers) || []).slice();
+    for (const L of ((remoteWins ? loc.layers : r.layers) || [])) if (!layers.some(x => x.id === L.id)) layers.push(L);
+    const mt = Math.max(loc.mt || 0, r.mt || 0) + 1;
+    if (remoteWins) Object.assign(loc, r);
+    loc.pages = pages; loc.pm = pm; loc.recs = recs; loc.layers = layers; loc.mt = mt;
+    await DB.put('nbs', loc);
+    this.bnb[id] = r.pages.slice();
+    this.mark('nbs', id);
+  },
+  fillLive(live, pg) {
+    const sized = live.w !== pg.w || live.h !== pg.h, bgc = JSON.stringify(live.bg) !== JSON.stringify(pg.bg);
+    Object.assign(live, pg);
+    delete live.loading;
+    if (bgc) BG.drop(live.id);
+    R.inval(live.id);
+    if (sized) { relayout(); clampCam(); }
+    requestRender();
+    Thumbs.mark(live.id);
+  },
+  clean(key) { if (this.dirty.delete(key)) this.saveDirty(); },
+  async content(kind, id) {
+    if (kind === 'nbs') { const nb = S.nbs.get(id); return nb ? { u8: ghEnc(JSON.stringify(toRemoteNb(nb))) } : null; }
+    if (kind === 'folders') { const f = S.folders.get(id); return f ? { u8: ghEnc(JSON.stringify(ghFolderBody(f))) } : null; }
+    if (kind === 'lib') { const r = Lib.m.get(id); return r ? { u8: ghEnc(JSON.stringify(Lib.body(r))) } : null; }
+    if (kind === 'pages') {
+      const live = S.pmap.get(id);
+      if (live && live.loading) return { skip: true };
+      const pg = live || await DB.get('pages', id);
+      return pg ? { u8: ghEnc(JSON.stringify(ghPageBody(pg))) } : null;
+    }
+    if (kind === 'blobs') { const b = await DB.get('blobs', id); return b ? { u8: new Uint8Array(b.buf), meta: ghEnc(JSON.stringify({ type: b.type, size: b.size, name: b.name || '', nb: b.nb || null, mt: b.mt || 0 })) } : null; }
+    return null;
+  },
+  async push() {
+    for (let i = 0; i < 300 && this.dirty.size; i++) {
+      const n = await this.pushBatch();
+      if (n === false) return false;
+      if (!n) break;
+    }
+    return true;
+  },
+  /* one commit with up to a few megabytes of what changed here; false if the repository moved on meanwhile */
+  async pushBatch() {
+    const entries = [], nb2 = {}, done = [], mode = '100644', type = 'blob';
+    let size = 0, nblob = 0;
+    for (const e of [...this.dirty.values()]) {
+      if (entries.length >= 300 || size > GH_BATCH || nblob >= 25) break;
+      const key = e.kind + ':' + e.id, p = this.path(e.kind, e.id);
+      if (!p) { this.clean(key); continue; }
+      /* the other device changed it too: the next pull settles it first */
+      if ((this.rt[p] || null) !== (this.base[p] || null)) continue;
+      const v = e.v, c = await this.content(e.kind, e.id);
+      if (c && c.skip) continue;
+      if (!c) {
+        if (e.kind === 'pages' && [...S.nbs.values()].some(n => n.pages.includes(e.id))) { this.clean(key); continue; }
+        const del = e.kind === 'blobs' ? [p, p + '.json'] : [p];
+        for (const dp of del) if (this.rt[dp]) entries.push({ path: dp, mode, type, sha: null });
+        done.push([key, v, del.map(dp => [dp, null])]);
+        continue;
+      }
+      if (e.kind === 'blobs') {
+        if (this.rt[p]) { done.push([key, v, []]); continue; }
+        if (c.u8.length > GH_MAX) {
+          if (!this.bigWarned) { this.bigWarned = true; toast('45 MB’tan büyük dosyalar eşitlenmez; onları diğer cihaza .zip yedeğiyle taşıyabilirsin', 5200); }
+          done.push([key, v, []]); continue;
+        }
+        let sha = this.ub.get(e.id);
+        if (!sha) {
+          this.setState('sync', 'dosya gönderiliyor');
+          await this.pace();
+          sha = (await this.api('POST', this.R() + '/git/blobs', { content: u8ToB64(c.u8), encoding: 'base64' })).sha;
+          this.ub.set(e.id, sha);
+        }
+        entries.push({ path: p, mode, type, sha }, { path: p + '.json', mode, type, content: ghDec(c.meta) });
+        done.push([key, v, [[p, sha], [p + '.json', await this.gitSha(c.meta)]]]);
+        nblob++; size += c.meta.length;
+        continue;
+      }
+      const s = await this.gitSha(c.u8);
+      if (s !== this.rt[p]) {
+        if (c.u8.length > GH_INLINE) {
+          await this.pace();
+          const r = await this.api('POST', this.R() + '/git/blobs', { content: u8ToB64(c.u8), encoding: 'base64' });
+          entries.push({ path: p, mode, type, sha: r.sha }); nblob++;
+        } else { entries.push({ path: p, mode, type, content: ghDec(c.u8) }); size += c.u8.length; }
+      }
+      done.push([key, v, [[p, s]]]);
+      if (e.kind === 'nbs') { const n = S.nbs.get(e.id); if (n) nb2[e.id] = n.pages.slice(); }
+    }
+    if (!done.length) return 0;
+    if (entries.length) {
+      this.setState('sync', 'gönderiliyor');
+      await this.pace();
+      const tree = await this.api('POST', this.R() + '/git/trees', this.treeSha ? { base_tree: this.treeSha, tree: entries } : { tree: entries });
+      await this.pace();
+      const commit = await this.api('POST', this.R() + '/git/commits', { message: 'notamed · ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ' · ' + DEV.slice(-4), tree: tree.sha, parents: this.head ? [this.head] : [] });
+      await this.pace();
+      try { await this.api('PATCH', this.R() + '/git/refs/heads/' + encodeURIComponent(this.cfg.branch), { sha: commit.sha, force: false }); }
+      catch (e) { if (e.status === 422 || e.status === 409) return false; throw e; }
+      this.head = commit.sha; this.treeSha = tree.sha;
+    }
+    for (const [key, v, paths] of done) {
+      for (const [p, s] of paths) { if (s) { this.base[p] = s; this.rt[p] = s; } else { delete this.base[p]; delete this.rt[p]; } }
+      const e = this.dirty.get(key);
+      if (e && e.v === v) this.dirty.delete(key);
+      if (key.startsWith('blobs:')) this.ub.delete(key.slice(6));
+    }
+    Object.assign(this.bnb, nb2);
+    this.saveDirty();
+    await this.saveState();
+    return done.length;
+  },
+  /* files (PDFs, photos, recordings) come down in the background, one by one */
+  async download() {
+    if (this.dling || !this.dlq.length || !this.on) return;
+    this.dling = true;
+    try {
+      while (this.dlq.length && this.on) {
+        const [id, p, sha] = this.dlq[0];
+        if (!(await DB.get('blobs', id))) {
+          try {
+            const meta = await this.blobMeta(p);
+            /* a file of a notebook that was deleted for good is not brought back */
+            if (!(meta.nb && !S.nbs.has(meta.nb))) await this.fetchBlobFrom(id, p, sha, meta);
+          } catch (e) {
+            console.warn('dosya indirilemedi', id, e);
+            if (e.net || e.status === 403 || e.status === 429) break;
+          }
+        }
+        this.dlq.shift(); this.dlset.delete(id); this.base[p] = sha;
+        if (this.dlq.length % 5 === 0) await this.saveState();
+      }
+    } finally { this.dling = false; await this.saveState(); }
+  },
+  async blobMeta(p) {
+    const ms = this.rt && this.rt[p + '.json'];
+    if (!ms) return {};
+    try { return JSON.parse(ghDec(await this.api('GET', this.R() + '/git/blobs/' + ms, null, true))) || {}; }
+    catch (e) { if (e.net) throw e; return {}; }
+  },
+  async fetchBlobFrom(id, p, sha, meta) {
+    meta = meta || await this.blobMeta(p);
+    const u8 = await this.api('GET', this.R() + '/git/blobs/' + sha, null, true);
+    const rec = { id, type: String(meta.type || 'application/octet-stream'), size: u8.byteLength, buf: u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength), name: String(meta.name || ''), nb: meta.nb || null, mt: +meta.mt || now(), aid: null };
+    await DB.put('blobs', rec);
+    return rec;
+  },
+  /* a PDF or picture that is needed now and has not come down yet */
+  async fetchBlob(id) {
+    const p = 'b/' + id;
+    if (!this.rt && this.on) await this.sync();
+    if (!this.rt || !this.rt[p]) return null;
+    const rec = await this.fetchBlobFrom(id, p, this.rt[p]);
+    this.base[p] = this.rt[p];
+    return rec;
+  },
+  async fetchPage(id) {
+    const p = 'p/' + id + '.json';
+    if (!this.rt && this.on) await this.sync();
+    if (!this.rt || !this.rt[p]) return null;
+    const pg = ghPage(id, JSON.parse(ghDec(await this.api('GET', this.R() + '/git/blobs/' + this.rt[p], null, true))));
+    await DB.put('pages', serPage(pg));
+    this.base[p] = this.rt[p];
+    return pg;
+  },
+  /* pages of the open notebook that never arrived are fetched and drawn in place */
+  async openNb(nb) {
+    if (!this.on || !S.pages.some(p => p.loading)) return;
+    for (const pg of S.pages.filter(p => p.loading)) {
+      if (S.nb !== nb) return;
+      try { const got = await this.fetchPage(pg.id); if (got && S.nb === nb && pg.loading) this.fillLive(pg, got); }
+      catch (e) { console.warn(e); if (e.net) return; }
+    }
+  },
+  setState(s, note) {
+    this.state = s; this.note = note || '';
+    const c = $('#syncChip');
+    if (!c) return;
+    if (!this.on) { Cloud.chip(); return; }
+    const map = { idle: ['cloud', 'GitHub eşitleme'], sync: ['cloud', 'Eşitleniyor', 'sync'], ok: ['cloudok', 'Eşitlendi', 'ok'], pending: ['cloud', 'Gönderilmeyi bekleyen değişiklik var'], offline: ['cloudoff', 'İnternet yok; değişiklikler bu cihazda bekliyor', 'err'], err: ['cloudoff', 'Eşitleme hatası', 'err'], auth: ['cloudoff', 'Erişim anahtarı geçersiz', 'err'] };
+    const [ic, label, cls] = map[s] || map.idle;
+    c.className = 'ib ' + (cls || ''); c.innerHTML = ico(ic); c.setAttribute('aria-label', label); c.title = label;
+  },
+  sheet() {
+    const cfg = this.cfg || {}, host = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : '';
+    const label = { idle: 'Bağlı', sync: 'Eşitleniyor…', ok: 'Eşitlendi', pending: 'Gönderilmeyi bekleyen değişiklik var', offline: 'İnternet yok; değişiklikler bu cihazda bekliyor', err: 'Eşitleme hatası', auth: 'Erişim anahtarı geçersiz ya da süresi dolmuş', off: 'Kapalı' }[this.state] || '';
+    const backup = gSec('Yedek', gRow('backup', 'zip', 'Yedekle (.zip)', { sub: 'Bütün defterler tek dosyada' }) + gRow('restore', 'import', 'Yedekten geri yükle'));
+    const s = openSheet({
+      title: 'iPad ve telefon eşitleme', cls: 'gs ghs',
+      html: this.on
+        ? `<div class="ghst ${this.state}"><b>${esc(label)}</b><small>GitHub · ${esc(cfg.owner + '/' + cfg.repo)}${this.last ? ' · son eşitleme ' + esc(fmtWhen(this.last).toLocaleLowerCase('tr')) : ''}</small>${this.dirty.size ? `<small>${this.dirty.size} değişiklik gönderilmeyi bekliyor</small>` : ''}${this.dlq.length ? `<small>${this.dlq.length} dosya indiriliyor</small>` : ''}${this.err && this.state !== 'ok' ? `<small class="err">${esc(this.err)}</small>` : ''}</div>
+          <div class="acts"><button type="button" class="btn p" data-gh="now">${ico('cloudsync')}Şimdi eşitle</button></div>
+          ${backup}
+          ${gSec('', gRow('key', 'lock', 'Erişim anahtarını değiştir', { nav: 1 }) + gRow('off', 'cloudoff', 'Eşitlemeyi kapat', { sub: 'Bu cihazdaki ve depodaki notlar silinmez', danger: 1 }))}
+          <p class="note">iPad’de ve telefonda aynı depoyla bağlanınca aynı notları görürsün. İnternet yokken yazmaya devam et; bağlantı gelince kendiliğinden gönderilir. Açık defterdeki değişiklikler, diğer cihazda defter kapanınca gelir. Aynı sayfa iki cihazda birden değişirse iki sürüm de kalır.</p>`
+        : `<p class="msg">Notların, kendi GitHub hesabında yalnızca senin görebileceğin <b>gizli bir depoda</b> durur; iPad ve telefon bu depo üzerinden eşitlenir. İnternet yokken de yazarsın; bağlantı gelince gönderilir.</p>
+          <ol class="ghsteps"><li><b>Gizli depo aç:</b> github.com/new → Repository name: <code>notamed-veri</code> → <b>Private</b> seç → README ekleme seçeneğini aç → Create repository.</li>
+          <li><b>Erişim anahtarı oluştur:</b> github.com/settings/personal-access-tokens/new → Token name: <code>notamed</code> → Expiration: istediğin süre → Repository access: <b>Only select repositories</b> → <code>notamed-veri</code> → Permissions’ta <b>Contents</b> için <b>Read and write</b> → Generate token → çıkan anahtarı kopyala.</li>
+          <li>Aşağıya yapıştır, “Bağlan”a dokun. Diğer cihazda da aynı anahtarla bağlan.</li></ol>
+          <label class="lab" for="ghO">GitHub kullanıcı adı</label><input class="inp" id="ghO" value="${esc(cfg.owner || host)}" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <label class="lab" for="ghR">Depo adı</label><input class="inp" id="ghR" value="${esc(cfg.repo || 'notamed-veri')}" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <label class="lab" for="ghT">Erişim anahtarı</label><input class="inp" id="ghT" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <p class="note err" id="ghE" role="alert"></p>
+          <div class="acts"><button type="button" class="btn p" data-gh="go">${ico('cloudsync')}Bağlan</button></div>
+          <p class="note">Anahtar yalnızca bu cihazda saklanır ve yalnızca bu depoya erişir. Depo herkese açıksa bağlanmaz.</p>
+          ${backup}`
+    });
+    s.body.addEventListener('click', async e => {
+      const b = e.target.closest('[data-gh],[data-g]');
+      if (!b) return;
+      const a = b.dataset.gh || b.dataset.g;
+      if (a === 'now') { s.close(); this.sync(true); toast('Eşitleme başladı', 1200); }
+      else if (a === 'backup') { s.close(); backupNotebooks(null); }
+      else if (a === 'restore') { s.close(); restoreSheet(); }
+      else if (a === 'off') { if (await askConfirm('Eşitlemeyi kapat', 'Bu cihaz artık GitHub ile eşitlenmez. Bu cihazdaki ve depodaki notlar silinmez.', 'Kapat', true)) { this.disconnect(); s.close(); renderLib(); toast('Eşitleme kapatıldı', 1400); } }
+      else if (a === 'key') {
+        const t = await askText('Yeni erişim anahtarı', '', 'github_pat_…', 'Kaydet');
+        if (!t) return;
+        try { await this.connect(this.cfg.owner, this.cfg.repo, t); s.close(); toast('Anahtar güncellendi', 1400); }
+        catch (er) { toast(er.message || String(er), 4200); }
+      } else if (a === 'go') {
+        const o = s.body.querySelector('#ghO').value, r = s.body.querySelector('#ghR').value, t = s.body.querySelector('#ghT').value, E = s.body.querySelector('#ghE');
+        if (!o.trim() || !r.trim() || !t.trim()) { E.textContent = 'Üç alanı da doldur.'; return; }
+        b.disabled = true; E.textContent = ''; b.textContent = 'Bağlanıyor…';
+        try {
+          await this.connect(o, r, t);
+          s.close(); renderLib();
+          toast(this.state === 'ok' ? 'Bağlandı ve eşitlendi' : this.state === 'pending' || this.state === 'sync' ? 'Bağlandı; gönderim sürüyor' : 'Bağlandı. ' + (this.err || ''), 2400);
+        } catch (er) { E.textContent = er.message || String(er); b.disabled = false; b.innerHTML = ico('cloudsync') + 'Bağlan'; }
+      }
+    });
+  }
+};
+/* every local change is also remembered for GitHub */
+{
+  const m0 = Cloud.mark;
+  Cloud.mark = function (kind, id, nb) { m0.call(Cloud, kind, id, nb); GH.mark(kind, id, nb); };
 }
 
 /* Notability-style audio: record while writing, replay notes in sync */
@@ -11455,6 +12043,7 @@ async function boot(hot) {
   autoPurge().then(renderLib).catch(() => { });
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { }); } catch (e) { }
   Cloud.init();
+  GH.init();
   document.addEventListener('visibilitychange', () => { if (document.hidden) { flushSave(); if (AudioRec.on) { } setTimeout(() => Cloud.pump(), 300); } });
   window.addEventListener('pagehide', () => { flushSave(); });
   try { if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(() => ({ nb: S.nb ? S.nb.id : null })); } catch (e) { }
